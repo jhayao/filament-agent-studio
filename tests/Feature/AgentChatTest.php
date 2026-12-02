@@ -219,3 +219,20 @@ it('keeps pre-workspace chats intact without attaching them to a workspace', fun
         'participant_id' => $user->getKey(),
     ]);
 });
+
+it('rejects stale workspace chat and registration requests after disabling the mode', function () {
+    config()->set('ai.providers.openai.key', 'fake-key');
+    Assistant::fake()->preventStrayPrompts();
+    $user = studioUser();
+    $member = studioMembership($user);
+    $this->actingAs($user);
+
+    $chat = studioChat($member)->set('data.message', 'Do not send');
+    $registration = Livewire::test(RegisterWorkspace::class)->set('data.name', 'Do not create');
+    config()->set('agent-studio.multi_tenancy', false);
+
+    $chat->call('send')->assertNotFound();
+    $registration->call('register')->assertNotFound();
+    Assistant::assertNeverPrompted();
+    expect(Workspace::query()->count())->toBe(1);
+});

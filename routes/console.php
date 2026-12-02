@@ -5,6 +5,12 @@ use App\Models\Workspace;
 use Illuminate\Support\Facades\Artisan;
 
 Artisan::command('workspace:add-member {workspace : Numeric workspace ID} {email : Email of an existing account}', function (): int {
+    if (! config('agent-studio.multi_tenancy')) {
+        $this->error('Workspace mode is disabled.');
+
+        return 1;
+    }
+
     $workspace = Workspace::query()->find($this->argument('workspace'));
     $user = User::query()->where('email', $this->argument('email'))->first();
 

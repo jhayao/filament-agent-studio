@@ -17,6 +17,11 @@ class RegisterWorkspace extends RegisterTenant
         return 'Create workspace';
     }
 
+    public static function canView(): bool
+    {
+        return config('agent-studio.multi_tenancy') && parent::canView();
+    }
+
     public function form(Schema $schema): Schema
     {
         return $schema->components([

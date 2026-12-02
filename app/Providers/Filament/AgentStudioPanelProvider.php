@@ -22,15 +22,12 @@ class AgentStudioPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
     {
-        return $panel
+        $panel
             ->default()
             ->id('agent-studio')
             ->path('admin')
             ->brandName('Agent Studio')
             ->login()
-            ->tenant(Workspace::class)
-            ->tenantRoutePrefix('workspaces')
-            ->tenantRegistration(RegisterWorkspace::class)
             ->pages([AgentChat::class])
             ->middleware([
                 EncryptCookies::class,
@@ -44,5 +41,13 @@ class AgentStudioPanelProvider extends PanelProvider
                 DispatchServingFilamentEvent::class,
             ])
             ->authMiddleware([Authenticate::class]);
+
+        if (config('agent-studio.multi_tenancy')) {
+            $panel->tenant(Workspace::class)
+                ->tenantRoutePrefix('workspaces')
+                ->tenantRegistration(RegisterWorkspace::class);
+        }
+
+        return $panel;
     }
 }
