@@ -4,11 +4,12 @@ namespace App\Filament\Pages;
 
 use App\Ai\Agents\Assistant;
 use App\Models\User;
+use App\Models\Workspace;
+use App\Models\WorkspaceMembership;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Textarea;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
-use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -25,13 +26,22 @@ class AgentChat extends Page
     protected string $view = 'filament.pages.agent-chat';
 
     #[Locked]
+    public ?int $workspaceId = null;
+
+    #[Locked]
     public ?string $conversationId = null;
 
     public ?array $data = [];
 
     public function mount(): void
     {
-        $this->conversationId = $this->ownedConversations()->latest('updated_at')->value('id');
+        if (config('agent-studio.multi_tenancy')) {
+            $workspace = Filament::getTenant();
+            abort_unless($workspace instanceof Workspace, 404);
+            $this->workspaceId = $workspace->getKey();
+        }
+
+        $this->conversationId = $this->participant()->conversations()->latest('updated_at')->value('id');
         $this->form->fill();
     }
 
@@ -49,7 +59,7 @@ class AgentChat extends Page
 
     public function startNew(): void
     {
-        $this->viewer();
+        $this->participant();
         $this->conversationId = null;
         $this->resetValidation();
         $this->form->fill();
@@ -57,7 +67,7 @@ class AgentChat extends Page
 
     public function openConversation(string $id): void
     {
-        $this->ownedConversations()->whereKey($id)->firstOrFail();
+        $this->participant()->conversations()->whereKey($id)->firstOrFail();
         $this->conversationId = $id;
         $this->resetValidation();
         $this->form->fill();
@@ -65,7 +75,7 @@ class AgentChat extends Page
 
     public function send(): void
     {
-        $user = $this->viewer();
+        $participant = $this->participant();
         $message = trim($this->form->getState()['message']);
 
         if ($message === '') {
@@ -75,7 +85,7 @@ class AgentChat extends Page
         }
 
         if ($this->conversationId !== null) {
-            $this->ownedConversations()->whereKey($this->conversationId)->firstOrFail();
+            $participant->conversations()->whereKey($this->conversationId)->firstOrFail();
         }
 
         if (blank(config('ai.providers.openai.key'))) {
@@ -84,7 +94,7 @@ class AgentChat extends Page
             return;
         }
 
-        $key = 'agent-studio:user:'.$user->getKey();
+        $key = 'agent-studio:user:'.$this->viewer()->getKey();
         $lock = Cache::lock($key.':in-flight', 90);
 
         if (! $lock->get()) {
@@ -103,7 +113,7 @@ class AgentChat extends Page
             RateLimiter::hit($key, 60);
 
             $response = (new Assistant)
-                ->continueOrStart($this->conversationId, as: $user)
+                ->continueOrStart($this->conversationId, as: $participant)
                 ->prompt($message, timeout: 45);
 
             $this->conversationId = $response->conversationId;
@@ -119,14 +129,14 @@ class AgentChat extends Page
 
     protected function getViewData(): array
     {
-        $viewer = $this->viewer();
-        $conversations = $this->ownedConversations()->latest('updated_at')->limit(12)->get();
+        $participant = $this->participant();
+        $conversations = $participant->conversations()->latest('updated_at')->limit(12)->get();
         $messages = collect();
 
-        if ($this->conversationId !== null && ($conversation = $this->ownedConversations()->whereKey($this->conversationId)->first())) {
+        if ($this->conversationId !== null && ($conversation = $participant->conversations()->whereKey($this->conversationId)->first())) {
             $messages = $conversation->messages()
-                ->where('participant_type', $viewer->getMorphClass())
-                ->where('participant_id', $viewer->getKey())
+                ->where('participant_type', $participant->getMorphClass())
+                ->where('participant_id', $participant->getKey())
                 ->whereIn('role', ['user', 'assistant'])
                 ->where('status', MessageStatus::Completed->value)
                 ->whereNotNull('content')
@@ -154,8 +164,24 @@ class AgentChat extends Page
         return $user;
     }
 
-    private function ownedConversations(): MorphMany
+    private function participant(): User|WorkspaceMembership
     {
-        return $this->viewer()->conversations();
+        $user = $this->viewer();
+
+        // Never reinterpret a snapshot opened under the other mode.
+        if (! config('agent-studio.multi_tenancy')) {
+            abort_unless($this->workspaceId === null, 404);
+
+            return $user;
+        }
+
+        abort_if($this->workspaceId === null, 404);
+
+        // The initial tenant comes from Filament's authorized route. Recheck
+        // membership on every render and Livewire action, including stale tabs.
+        return WorkspaceMembership::query()
+            ->where('workspace_id', $this->workspaceId)
+            ->where('user_id', $user->getKey())
+            ->firstOrFail();
     }
 }
