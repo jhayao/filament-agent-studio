@@ -3,6 +3,8 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\AgentChat;
+use App\Filament\Pages\Tenancy\RegisterWorkspace;
+use App\Models\Workspace;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
@@ -26,6 +28,9 @@ class AgentStudioPanelProvider extends PanelProvider
             ->path('admin')
             ->brandName('Agent Studio')
             ->login()
+            ->tenant(Workspace::class)
+            ->tenantRoutePrefix('workspaces')
+            ->tenantRegistration(RegisterWorkspace::class)
             ->pages([AgentChat::class])
             ->middleware([
                 EncryptCookies::class,
